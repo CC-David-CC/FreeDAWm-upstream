@@ -130,9 +130,13 @@ pub fn budget_for(total: Option<u64>) -> usize {
     usize::try_from(bytes).unwrap_or(usize::MAX)
 }
 
-/// Whether sessions play their WAV files from disk (the default); `FREEDAWM_STREAM=0` decodes
+/// Whether native sessions play their WAV files from disk (the default); `FREEDAWM_STREAM=0` decodes
 /// every file into memory as before (a fallback, and the baseline for measurements).
 pub fn streaming_enabled() -> bool {
+    if cfg!(target_arch = "wasm32") {
+        return false;
+    }
+
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         ["FREEDAWM_STREAM", "SOUNDCRAFT_STREAM"].iter().find_map(|k| std::env::var(k).ok()).is_none_or(|v| !matches!(v.trim(), "0" | "off" | "false"))
@@ -207,6 +211,12 @@ pub fn set_playhead(pos: i64, playing: bool) {
 /// The session whose audio the disk thread keeps ready (the one playing). Not for the audio
 /// thread. Starts the disk thread when files are streamed.
 pub fn focus(session: Option<Arc<Session>>) {
+    // Browser sessions decode audio into memory. Initializing the native
+    // disk cache would use an unsupported clock and filesystem.
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
+
     let c = cache();
     {
         let mut inner = lock(&c.inner);

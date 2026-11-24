@@ -24,7 +24,10 @@
 use soundcraft_dsp::{Category, ParamInfo, Plugin, PluginInfo, Taper, Unit};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 
 /// The External MIDI instrument's plugin id.
 pub const ID: &str = "external_midi";

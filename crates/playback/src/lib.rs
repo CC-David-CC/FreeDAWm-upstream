@@ -572,8 +572,10 @@ struct AudioState {
     midi_now: u64,
     midi_lead: i64,
     /// MIDI output's clock at the callback's start (`soundcraft_mix::external_midi`).
+    #[cfg(not(target_arch = "wasm32"))]
     out_now: u64,
     /// MIDI clock and timecode out (Setup › MIDI Beat Clock).
+    #[cfg(not(target_arch = "wasm32"))]
     sync_out: soundcraft_mix::midi_sync::SyncOut,
     /// Where the take starts, until the first block after a Play (without a count-off) has
     /// rolled: MIDI recorded in that block never lands before it (a note played between the
@@ -772,7 +774,9 @@ impl AudioState {
             midi_take_fresh: false,
             midi_now: 0,
             midi_lead: 0,
+            #[cfg(not(target_arch = "wasm32"))]
             out_now: 0,
+            #[cfg(not(target_arch = "wasm32"))]
             sync_out: soundcraft_mix::midi_sync::SyncOut::new(),
             midi_floor: None,
             lent: false,
@@ -1495,22 +1499,25 @@ impl AudioState {
         // MIDI output: this block is heard after the frames before it this callback, the
         // device's output latency and the mix's delay compensation; External MIDI instruments
         // stamp their messages from then so the hardware plays with the audio beside it.
-        let out_hub = soundcraft_mix::external_midi::hub();
-        if out_hub.any_open() {
-            let rate = self.session.sample_rate.as_f64().max(1.0);
-            let frames_ahead = self.midi_lead.saturating_add(i64::try_from(self.mix.latency).unwrap_or(0)).max(0) as f64;
-            let ahead_us = frames_ahead * 1e6 / rate + self.shared.out_latency_ns.load(Ordering::Relaxed) as f64 / 1e3;
-            let base = self.out_now.saturating_add(ahead_us as u64).max(1);
-            out_hub.begin_block(base);
-            // MIDI clock and timecode out (Setup › MIDI Beat Clock), stamped as the instruments' are.
-            let cfg = soundcraft_mix::midi_sync::SyncCfg::of(&self.session);
-            if !cfg.is_off() {
-                let us = |frames: i64| (frames as f64 * 1e6 / rate) as i64;
-                self.sync_out.block(&self.session, cfg, self.pos, n, self.playing, |k, at, m| {
-                    let port = if k == soundcraft_mix::midi_sync::Stream::Clock { cfg.clock } else { cfg.mtc };
-                    let stamp = (base as i64).saturating_add(us(at as i64 + cfg.offset)).max(1) as u64;
-                    out_hub.send(port, stamp, m);
-                });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let out_hub = soundcraft_mix::external_midi::hub();
+            if out_hub.any_open() {
+                let rate = self.session.sample_rate.as_f64().max(1.0);
+                let frames_ahead = self.midi_lead.saturating_add(i64::try_from(self.mix.latency).unwrap_or(0)).max(0) as f64;
+                let ahead_us = frames_ahead * 1e6 / rate + self.shared.out_latency_ns.load(Ordering::Relaxed) as f64 / 1e3;
+                let base = self.out_now.saturating_add(ahead_us as u64).max(1);
+                out_hub.begin_block(base);
+                // MIDI clock and timecode out (Setup › MIDI Beat Clock), stamped as the instruments' are.
+                let cfg = soundcraft_mix::midi_sync::SyncCfg::of(&self.session);
+                if !cfg.is_off() {
+                    let us = |frames: i64| (frames as f64 * 1e6 / rate) as i64;
+                    self.sync_out.block(&self.session, cfg, self.pos, n, self.playing, |k, at, m| {
+                        let port = if k == soundcraft_mix::midi_sync::Stream::Clock { cfg.clock } else { cfg.mtc };
+                        let stamp = (base as i64).saturating_add(us(at as i64 + cfg.offset)).max(1) as u64;
+                        out_hub.send(port, stamp, m);
+                    });
+                }
             }
         }
         let width = self.main_width.min(self.main.len());
@@ -1792,7 +1799,10 @@ impl AudioState {
         }
         self.midi_lead = (self.pending_len as f64 - self.read).max(0.0).round() as i64;
         // MIDI output's clock (External MIDI instruments): the hub's time at the callback's start.
-        self.out_now = soundcraft_mix::external_midi::hub().now_us();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.out_now = soundcraft_mix::external_midi::hub().now_us();
+        }
         let speed_milli = self.shared.speed.load(Ordering::Relaxed);
         let direct = (self.device_rate - self.session.sample_rate.as_f64()).abs() < 0.5 && speed_milli == 1000;
         if direct && let Some(feed) = &self.feed {
@@ -4169,6 +4179,12 @@ fn open_device(
     };
     if let Some(r) = &route {
         config.channels = r.channels();
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        // CPAL advertises the WebAudio graph's channel range. Keep the
+        // browser output within the default destination's stereo limit.
+        config.channels = config.channels.min(2);
     }
     Ok((host, device, config, format, name, route))
 }
