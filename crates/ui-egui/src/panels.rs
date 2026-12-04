@@ -1236,7 +1236,7 @@ fn about(app: &mut SoundApp, ctx: &egui::Context) {
         ui.data_mut(|d| d.insert_temp(tab_id, tab));
         ui.separator();
         match tab {
-            1 => crate::credits::contributors_ui(ui),
+            1 => crate::credits::contributors_ui(ui, !app.services.workspace),
             2 => crate::credits::models_ui(ui),
             _ => {
                 match crate::brand_art::BrandArt::get(ui.ctx()) {
@@ -1258,7 +1258,9 @@ fn about(app: &mut SoundApp, ctx: &egui::Context) {
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                 ui.label("An open-source digital audio workstation.");
                 ui.label("Based on SoundCraft by the ArtCraft team. Dual-licensed MIT OR Apache-2.0. Made with Rust and egui.");
-                ui.hyperlink_to("Source code and issues", crate::brand_art::REPOSITORY_URL);
+                if !app.services.workspace {
+                    ui.hyperlink_to("Source code and issues", crate::brand_art::REPOSITORY_URL);
+                }
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new(TRADEMARK_NOTICE).small().weak());
             }

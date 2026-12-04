@@ -744,6 +744,8 @@ impl Default for UiState {
 /// the web.
 #[derive(Default)]
 pub struct Services {
+    /// A hosted session uses WebOS Files and local application help.
+    pub workspace: bool,
     pub pick_open: Option<Box<dyn Fn(&str, &[&str]) -> Option<String>>>,
     pub pick_save: Option<Box<dyn Fn(&str, &str) -> Option<String>>>,
     pub pick_folder: Option<Box<dyn Fn(&str) -> Option<String>>>,

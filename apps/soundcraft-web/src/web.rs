@@ -41,13 +41,15 @@ pub fn start() {
                     let q = query();
                     let engine = if q.contains("empty") { Engine::default() } else { soundcraft_engine::demo::demo_engine() };
                     let player = soundcraft_playback::Player::new(Arc::new(engine.session().clone()));
-                    let app = SoundApp::new(engine, Some(player), Services::default());
+                    let app = SoundApp::new(engine, Some(player), Services { workspace: crate::workspace::enabled(), ..Default::default() });
                     // The session kept in this browser opens instead, unless the URL asks for
                     // the demo or an empty session.
                     let store = crate::store::Shared::default();
                     crate::store::mark_kept(&store, &app.engine);
                     let ctx = cc.egui_ctx.clone();
-                    crate::store::start(&store, !q.contains("empty") && !q.contains("demo"), move || ctx.request_repaint());
+                    if !crate::workspace::bound() {
+                        crate::store::start(&store, !q.contains("empty") && !q.contains("demo"), move || ctx.request_repaint());
+                    }
                     Ok(Box::new(WebShell { app, inbox: Rc::default(), samples: Rc::default(), store }))
                 }),
             )
@@ -61,7 +63,7 @@ pub fn start() {
     });
 }
 
-fn query() -> String {
+pub(crate) fn query() -> String {
     web_sys::window().and_then(|w| w.location().search().ok()).unwrap_or_default()
 }
 
@@ -203,6 +205,9 @@ impl WebShell {
 
 impl eframe::App for WebShell {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.app.services.workspace {
+            crate::workspace::observe(&mut self.app.engine);
+        }
         self.take_drops(ctx);
         self.take_path_prompt(ctx);
         let pending = std::mem::take(&mut *self.inbox.borrow_mut());
@@ -235,7 +240,9 @@ impl eframe::App for WebShell {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.ui(ui);
-        self.store_notice(ui.ctx());
+        if !crate::workspace::bound() {
+            self.store_notice(ui.ctx());
+        }
     }
 }
 
@@ -294,6 +301,9 @@ impl WebShell {
 /// Hand a saved or exported file to the person as a download named `name` (the engine's delivery
 /// hook on the web).
 fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
+    if crate::workspace::enabled() && name.to_ascii_lowercase().ends_with(".fdawmz") {
+        return crate::workspace::save(name, bytes);
+    }
     let js = |e: wasm_bindgen::JsValue| format!("download failed: {e:?}");
     let window = web_sys::window().ok_or("no window")?;
     let document = window.document().ok_or("no document")?;
