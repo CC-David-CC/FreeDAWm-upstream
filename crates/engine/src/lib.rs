@@ -1152,7 +1152,7 @@ impl Engine {
 }
 
 /// Equal apart from what changes without editing: the selection, the playhead and the zoom.
-fn same_document(saved: &Session, doc: &Session) -> bool {
+pub fn same_document(saved: &Session, doc: &Session) -> bool {
     let mut doc = doc.clone();
     let (from, to) = (&saved.edit, &mut doc.edit);
     to.selection = from.selection;
@@ -1273,6 +1273,26 @@ mod merge_tests {
 #[cfg(test)]
 mod dirty_tests {
     use super::*;
+
+    #[test]
+    fn independent_snapshot_survives_playback_but_tracks_edits_after_an_engine_save() {
+        let mut e = Engine::default();
+        let track = e.session_mut().add_track(soundcraft_model::TrackKind::Audio, soundcraft_model::ChannelFormat::Mono, None);
+        let opened = e.session_arc();
+        e.execute("transport.locate", &json!({"at": 48_000})).unwrap();
+        e.execute("transport.play", &json!({})).unwrap();
+        e.execute("transport.stop", &json!({})).unwrap();
+        assert!(!Arc::ptr_eq(&opened, &e.session_arc()));
+        assert!(same_document(&opened, e.session()));
+        e.execute("mix.mute", &json!({"track": track.0})).unwrap();
+        e.mark_clean();
+        assert!(!e.is_dirty());
+        assert!(!same_document(&opened, e.session()));
+        assert!(e.undo());
+        assert!(same_document(&opened, e.session()));
+        assert!(e.redo());
+        assert!(!same_document(&opened, e.session()));
+    }
 
     #[test]
     fn selecting_locating_and_zooming_leave_the_session_clean() {

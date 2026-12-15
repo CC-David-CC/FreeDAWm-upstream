@@ -195,6 +195,7 @@ fn tempo_conform(e: &mut Engine, p: &Value) -> Result<Value> {
             originals.push((c.id.0, start, ns));
             c.start = ns;
             c.length = (ne - ns).max(1);
+            c.clamp_fades();
             midi_clips += 1;
         }
     }

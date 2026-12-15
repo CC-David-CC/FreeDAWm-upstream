@@ -15,6 +15,7 @@ const LOADING_ID: &str = "soundcraft_loading";
 pub fn start() {
     eframe::WebLogger::init(log::LevelFilter::Info).ok();
     io::set_deliver(download);
+    io::set_bundle_delivery(deliver_bundle);
     wasm_bindgen_futures::spawn_local(async {
         let Some(document) = web_sys::window().and_then(|w| w.document()) else {
             log::error!("no document");
@@ -229,6 +230,9 @@ impl eframe::App for WebShell {
         }
         let rolling = self.app.is_playing() || self.app.engine.transport.recording;
         crate::store::tick(&self.store, &self.app.engine, rolling);
+        if self.app.services.workspace {
+            crate::workspace::refresh(&self.app.engine);
+        }
         if self.store.borrow().busy_or_waiting() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
@@ -240,6 +244,9 @@ impl eframe::App for WebShell {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.ui(ui);
+        if self.app.services.workspace {
+            crate::workspace::refresh(&self.app.engine);
+        }
         if !crate::workspace::bound() {
             self.store_notice(ui.ctx());
         }
@@ -285,7 +292,7 @@ impl WebShell {
         if export {
             let name = self.app.engine.path.clone().unwrap_or_else(|| format!("{}.{}", self.app.engine.session().name, io::BUNDLE_EXTENSION));
             self.app.ui.status = match io::session_bundle(self.app.engine.session()) {
-                Ok((bytes, _)) => match download(&name, &bytes) {
+                Ok((bytes, _)) => match deliver_bundle(&name, &bytes, self.app.engine.session()) {
                     Ok(()) => format!("Exported {name}"),
                     Err(e) => e,
                 },
@@ -298,12 +305,18 @@ impl WebShell {
     }
 }
 
+/// File › Save replaces the session with the normalized bundle. Export keeps its
+/// original paths. Keep the baseline that each operation will leave in the editor.
+fn deliver_bundle(name: &str, bytes: &[u8], saved: &soundcraft_model::Session) -> Result<(), String> {
+    if crate::workspace::enabled() && name.to_ascii_lowercase().ends_with(".fdawmz") {
+        return crate::workspace::save(name, bytes, Arc::new(saved.clone()));
+    }
+    download(name, bytes)
+}
+
 /// Hand a saved or exported file to the person as a download named `name` (the engine's delivery
 /// hook on the web).
 fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
-    if crate::workspace::enabled() && name.to_ascii_lowercase().ends_with(".fdawmz") {
-        return crate::workspace::save(name, bytes);
-    }
     let js = |e: wasm_bindgen::JsValue| format!("download failed: {e:?}");
     let window = web_sys::window().ok_or("no window")?;
     let document = window.document().ok_or("no document")?;

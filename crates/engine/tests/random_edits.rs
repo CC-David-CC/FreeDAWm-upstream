@@ -152,3 +152,29 @@ proptest! {
         prop_assert_eq!(back, orig);
     }
 }
+
+#[test]
+fn faster_tempo_keeps_midi_fades_inside_the_clip() {
+    let mut e = soundcraft_engine::demo::demo_engine();
+    let range = json!({"tracks": ["Keys"], "start": 443078, "end": 2658462});
+    e.execute("edit.select", &range).unwrap();
+    e.execute("edit.fades_create", &range).unwrap();
+    let keys = |e: &Engine| {
+        let track = e.session().tracks.iter().find(|t| t.name == "Keys").unwrap();
+        track.playlists.iter().flat_map(|p| &p.clips).map(|c| (c.length, c.fade_in.len, c.fade_out.len)).collect::<Vec<_>>()
+    };
+    let before = keys(&e);
+    assert!(check_invariants(&e).is_ok());
+    e.execute("edit.select", &json!({"tracks": ["Kick"], "start": 0, "end": 83745})).unwrap();
+    e.execute("event.tempo", &json!({"at": 0, "bpm": 105.0})).unwrap();
+    let after = keys(&e);
+    assert!(before.iter().zip(&after).any(|(old, new)| old.1 > new.0 || old.2 > new.0));
+    for (old, new) in before.iter().zip(&after) {
+        assert_eq!((new.1, new.2), (old.1.min(new.0), old.2.min(new.0)));
+    }
+    assert!(check_invariants(&e).is_ok());
+    assert!(e.undo());
+    assert_eq!(keys(&e), before);
+    assert!(e.redo());
+    assert_eq!(keys(&e), after);
+}

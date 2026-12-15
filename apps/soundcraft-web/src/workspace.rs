@@ -10,10 +10,8 @@ use wasm_bindgen::prelude::*;
 #[derive(Default)]
 struct Document {
     pending: Option<(String, Vec<u8>)>,
-    snapshot: Option<Arc<Session>>,
+    revisions: Option<crate::revisions::Revisions<Session>>,
     opened: bool,
-    dirty: bool,
-    sent: Option<(u32, Arc<Session>)>,
     sequence: u32,
 }
 
@@ -61,7 +59,7 @@ pub fn observe(engine: &mut Engine) {
             match io::open_session_bytes(engine, &name, &bytes) {
                 Ok(_) => {
                     doc.opened = true;
-                    doc.snapshot = Some(engine.session_arc());
+                    doc.revisions = None;
                     let _ = post("opened", &[]);
                 }
                 Err(err) => {
@@ -69,27 +67,33 @@ pub fn observe(engine: &mut Engine) {
                 }
             }
         }
-        let current = engine.session_arc();
-        if doc.snapshot.as_ref().is_some_and(|old| !Arc::ptr_eq(old, &current)) && !doc.dirty {
-            doc.dirty = true;
-            let _ = post("dirty", &[("dirty", true.into())]);
+    });
+    refresh(engine);
+}
+
+/// Capture changes from commands and UI gestures before returning control to JS.
+pub fn refresh(engine: &Engine) {
+    DOCUMENT.with_borrow_mut(|doc| {
+        let state = doc.revisions.get_or_insert_with(|| crate::revisions::Revisions::new(engine.session_arc(), soundcraft_engine::same_document));
+        if let Some(dirty) = state.observe(engine.session_arc()) {
+            let _ = post("dirty", &[("dirty", dirty.into())]);
         }
-        doc.snapshot = Some(current);
     });
 }
 
-pub fn save(name: &str, bytes: &[u8]) -> Result<(), String> {
+pub fn save(name: &str, bytes: &[u8], sent: Arc<Session>) -> Result<(), String> {
     if bytes.len() > 128 * 1024 * 1024 {
         return Err("The session exceeds the WebOS file size limit".into());
     }
     let buffer = js_sys::Uint8Array::from(bytes).buffer();
-    let seq = DOCUMENT.with_borrow_mut(|doc| {
+    DOCUMENT.with_borrow_mut(|doc| {
+        let state = doc.revisions.as_mut().ok_or("The session is still opening")?;
         doc.sequence = doc.sequence.wrapping_add(1);
-        doc.sent = doc.snapshot.clone().map(|state| (doc.sequence, state));
-        doc.sequence
-    });
-    post("save", &[("id", seq.to_string().into()), ("name", name.into()), ("bytes", buffer.into())])
-        .map_err(|_| "FreeDAWm could not send the session to WebOS".to_owned())
+        post("save", &[("id", doc.sequence.to_string().into()), ("name", name.into()), ("bytes", buffer.into())])
+            .map_err(|_| "FreeDAWm could not send the session to WebOS".to_owned())?;
+        state.sent(doc.sequence, sent);
+        Ok(())
+    })
 }
 
 /// Save the editor's current session using the same portable archive as File › Save.
@@ -98,19 +102,16 @@ pub fn save_current() -> Result<(), JsValue> {
     if !enabled() {
         return Err("Open FreeDAWm in WebOS".into());
     }
-    let session = DOCUMENT.with_borrow(|doc| doc.snapshot.clone()).ok_or("The session is still opening")?;
+    let session = DOCUMENT.with_borrow(|doc| doc.revisions.as_ref().map(|state| state.current.clone())).ok_or("The session is still opening")?;
     let (bytes, _) = io::session_bundle(&session).map_err(|err| err.to_string())?;
-    save(&format!("{}.fdawmz", session.name), &bytes).map_err(Into::into)
+    save(&format!("{}.fdawmz", session.name), &bytes, session).map_err(Into::into)
 }
 
 #[wasm_bindgen(js_name = confirmWorkspaceSave)]
 pub fn confirm(id: &str) {
     DOCUMENT.with_borrow_mut(|doc| {
-        if let (Some((seq, sent)), Some(current)) = (&doc.sent, &doc.snapshot) {
-            if id == seq.to_string() {
-                doc.dirty = !Arc::ptr_eq(sent, current);
-                let _ = post("dirty", &[("dirty", doc.dirty.into())]);
-            }
+        if let Some(dirty) = doc.revisions.as_mut().and_then(|state| state.confirm(id)) {
+            let _ = post("dirty", &[("dirty", dirty.into())]);
         }
     });
 }

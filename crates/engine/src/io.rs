@@ -2924,6 +2924,15 @@ pub fn set_deliver(h: DeliverHook) {
     let _ = DELIVER.set(h);
 }
 
+/// Optional bundle-specific delivery for hosts that need the exact saved state
+/// while waiting for asynchronous confirmation. Other exports keep using `write_file`.
+pub type BundleHook = fn(&str, &[u8], &Session) -> std::result::Result<(), String>;
+static BUNDLE: std::sync::OnceLock<BundleHook> = std::sync::OnceLock::new();
+
+pub fn set_bundle_delivery(h: BundleHook) {
+    let _ = BUNDLE.set(h);
+}
+
 /// Write one output file: to `path` natively; in the browser, delivered under its file name.
 /// Without this, every export on the web failed with «operation not supported on this platform».
 pub fn write_file(path: &str, bytes: &[u8]) -> Result<()> {
@@ -2991,7 +3000,11 @@ fn save_session_bundle(e: &mut Engine, path: &str) -> Result<usize> {
     }
     let (bytes, fresh) = session_bundle(&s)?;
     let file = format!("{}.{}", sanitize_name(&fresh.name), bundle_extension_for(path));
-    write_file(&file, &bytes)?;
+    if let Some(deliver) = BUNDLE.get() {
+        deliver(&file, &bytes, &fresh).map_err(EngineError::Io)?;
+    } else {
+        write_file(&file, &bytes)?;
+    }
     let written = fresh.sources.iter().filter(|x| fresh.pool.get(x.id).is_some()).count();
     *e.session_mut() = fresh;
     e.path = Some(file);

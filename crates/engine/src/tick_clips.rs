@@ -102,6 +102,7 @@ pub fn follow_tempo(before: &Session, after: &mut Session, pinned: &[ClipId]) ->
                 if start != c.start || end != c.end() {
                     c.start = start;
                     c.length = end - start;
+                    c.clamp_fades();
                     any = true;
                     out.moved += 1;
                 }
